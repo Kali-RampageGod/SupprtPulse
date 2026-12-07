@@ -55,6 +55,12 @@ npm run lint
 npm run build
 ```
 
-## Storage Note
+## Storage
 
-Workspaces currently persist to a local atomic JSON store (`.supportpulse-db.json`) for zero-setup local runs; the next planned milestone is swapping the persistence layer to PostgreSQL.
+Data is stored in PostgreSQL as a single JSONB document in the `app_state` table. Create a database and set `DATABASE_URL` in `.env`:
+
+```bash
+createdb supportpulse
+```
+
+Splitting the document into relational tables is the next planned milestone.

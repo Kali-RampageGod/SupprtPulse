@@ -19,6 +19,7 @@ import {
 import { redactSensitiveData } from './src/server/piiRedactor.ts';
 import { enforceGuardrails, matchEscalationKeywords, type RawModelDecision } from './src/server/guardrailsEngine.ts';
 import { chunkArticle, lexicalScore, retrieveRelevantChunks } from './src/server/rag.ts';
+import { readState, writeState } from './src/server/store.ts';
 import type {
   AiEvaluationResult,
   AuthUser,
@@ -48,43 +49,31 @@ interface AuthedRequest extends Request {
   auth?: SessionPayload;
 }
 
-const STORE_PATH = path.resolve(__dirname, '.supportpulse-db.json');
+const LEGACY_STORE_PATH = path.resolve(__dirname, '.supportpulse-db.json');
 
-function loadDatabase(): PersistedDatabase {
-  try {
-    if (fs.existsSync(STORE_PATH)) {
-      const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<PersistedDatabase>;
-      if (parsed && Array.isArray(parsed.tenants) && parsed.tenants.length > 0) {
-        return {
-          ...createSeedState(),
-          ...parsed,
-          credentials: Array.isArray(parsed.credentials) ? parsed.credentials : [],
-        };
-      }
-    }
-  } catch (err) {
-    console.error('Failed to read database file, initializing seed state:', err);
-  }
+function readLegacyFile(): Partial<PersistedDatabase> | null {
+  if (!fs.existsSync(LEGACY_STORE_PATH)) return null;
+  return JSON.parse(fs.readFileSync(LEGACY_STORE_PATH, 'utf-8')) as Partial<PersistedDatabase>;
+}
+
+async function loadDatabase(): Promise<PersistedDatabase> {
+  const stored = await readState<PersistedDatabase>();
+  if (stored) return stored;
+
   const initial: PersistedDatabase = {
     ...createSeedState(),
     credentials: [],
+    ...readLegacyFile(),
   };
-  saveDatabase(initial);
+  await writeState(initial);
   return initial;
 }
 
 function saveDatabase(state: PersistedDatabase): void {
-  try {
-    const tmpPath = `${STORE_PATH}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf-8');
-    fs.renameSync(tmpPath, STORE_PATH);
-  } catch (err) {
-    console.error('Failed to persist database:', err);
-  }
+  void writeState(state);
 }
 
-let db: PersistedDatabase = loadDatabase();
+let db: PersistedDatabase;
 
 // Tenant-isolated SSE client registry
 const sseClients = new Map<string, Set<Response>>();
@@ -417,6 +406,7 @@ function pickAssignee(tenantId: string): TeamMember | undefined {
 }
 
 async function startServer() {
+  db = await loadDatabase();
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
@@ -1746,4 +1736,7 @@ ${threadBlock}`,
   });
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('Server failed to start:', err);
+  process.exit(1);
+});
