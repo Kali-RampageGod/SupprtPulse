@@ -1,0 +1,6 @@
+{
+  "name": "MarshalDesk",
+  "description": "Multi-tenant customer support desk with a bounded, knowledge-grounded AI agent, real-time human handoff, live widget simulator, and resolution analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
