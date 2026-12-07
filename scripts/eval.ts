@@ -53,7 +53,7 @@ async function main() {
         .sort((a, b) => b.score - a.score);
       const topScore = ranked[0]?.score ?? 0;
 
-      actualEscalate = kwHits.length > 0 || (item.category === 'out_of_scope' && topScore < 0.25);
+      actualEscalate = kwHits.length > 0 || topScore < 0.25;
       if (item.expectedArticleId) {
         citationMatched = ranked.slice(0, 3).some((r) => r.ch.articleId === item.expectedArticleId);
       }

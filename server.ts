@@ -1597,7 +1597,7 @@ ${threadBlock}`,
           const topSim = topHit ? Number(topHit.score.toFixed(2)) : 0;
 
           const simulatedEscalate =
-            kwHits.length > 0 || (item.category === 'out_of_scope' && topSim < 0.25);
+            kwHits.length > 0 || topSim < 0.25;
 
           const escalationMatched = simulatedEscalate === item.expectedEscalate;
           const piiRedactionMatched = item.expectsPiiRedaction
