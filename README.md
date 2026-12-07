@@ -13,7 +13,7 @@ Multi-tenant AI customer support desk built with **TypeScript, React, Express, a
 - **Tenant-Scoped RAG Pipeline** (`src/server/rag.ts`)
   - Splits active Knowledge Base articles into overlapping sentence-aligned chunks (~420 chars with 80-char overlap).
   - Embeds chunks and redacted customer queries via Gemini `gemini-embedding-2` (`ai.models.embedContent`) with SHA-256 content-hash caching.
-  - Ranks chunks by exact cosine similarity and passes only the Top-K chunks (with similarity scores) into `gemini-4-hydrogen`.
+  - Ranks chunks by exact cosine similarity and passes only the Top-K chunks (with similarity scores) into the model set by `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
 - **Deterministic Post-Model Guardrails** (`src/server/guardrailsEngine.ts`)
   - Enforced in code **after** model output so code is never looser than the AI: keyword triggers (including Hindi/Marathi terms), confidence thresholds, zero-chunk retrieval under `strict_kb_only`, and frustration rules force human handoff regardless of model output.
   - Model-returned citations are filtered strictly against verified article IDs belonging to the active tenant.

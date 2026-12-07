@@ -10,12 +10,14 @@ import {
 } from '../src/server/guardrailsEngine.ts';
 import { chunkArticle, lexicalScore, retrieveRelevantChunks } from '../src/server/rag.ts';
 
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+
 async function main() {
   const liveMode = process.argv.includes('--live');
   const seed = createSeedState();
 
   console.log(`\nSupportPulse Evaluation Harness (${EVAL_DATASET.length} labeled cases)`);
-  console.log(`Mode: ${liveMode ? 'LIVE RAG (gemini-embedding-2 + gemini-4-hydrogen)' : 'DETERMINISTIC OFFLINE (PII + Guardrails + Chunker)'}\n`);
+  console.log(`Mode: ${liveMode ? `LIVE RAG (gemini-embedding-2 + ${GEMINI_MODEL})` : 'DETERMINISTIC OFFLINE (PII + Guardrails + Chunker)'}\n`);
 
   let passed = 0;
   let escalationMatches = 0;
@@ -32,7 +34,7 @@ async function main() {
     }
     ai = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, retryOptions: { attempts: 5 } },
     });
   }
 
@@ -71,7 +73,7 @@ async function main() {
         .join('\n\n');
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: GEMINI_MODEL,
         contents: `Redacted question: ${redaction.redactedText}\n\nRetrieved chunks:\n${context || 'NONE'}`,
         config: {
           systemInstruction: `You are ${guardrails.agentName} for ${tenant.name}. Strict RAG: answer ONLY from Retrieved Chunks. Match language (English/Hindi/Marathi). Return JSON.`,

@@ -38,6 +38,8 @@ import type {
   WorkspaceState,
 } from './src/types.ts';
 
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -102,6 +104,7 @@ function getGeminiClient(): GoogleGenAI {
       headers: {
         'User-Agent': 'aistudio-build',
       },
+      retryOptions: { attempts: 3 },
     },
   });
 }
@@ -316,7 +319,7 @@ ${queryRedaction.redactedText}
 Evaluate strictly against the Retrieved Chunks and guardrails, then return structured JSON.`;
 
   const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+    model: GEMINI_MODEL,
     contents: prompt,
     config: {
       systemInstruction,
@@ -1496,7 +1499,7 @@ async function startServer() {
           .join('\n');
 
         const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
+          model: GEMINI_MODEL,
           contents: `Draft a concise, human, ready-to-send support reply from a human specialist at ${tenant.name} to ${conv.customer.name} (${conv.customer.company}).
 
 Match the customer's language (English, Hindi, or Marathi). Use any relevant internal team notes in the thread without exposing internal tooling, and stay accurate to the retrieved Knowledge Base excerpts.
