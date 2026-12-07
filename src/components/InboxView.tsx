@@ -938,6 +938,45 @@ export function InboxView({
               </div>
             )}
 
+            {(() => {
+              const lastAi = [...selected.messages].reverse().find((m) => m.sender === 'ai');
+              const chunks = lastAi?.retrievedChunks ?? [];
+              const pii = lastAi?.piiRedactions ?? [];
+              if (chunks.length === 0 && pii.length === 0) return null;
+              return (
+                <div className="pt-2 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
+                  {pii.length > 0 && (
+                    <div className="text-[11px] text-blue-700 dark:text-blue-400">
+                      PII Redacted before LLM:{' '}
+                      <span className="font-mono">
+                        {pii.map((r) => `${r.count} ${r.type}`).join(', ')}
+                      </span>
+                    </div>
+                  )}
+                  {chunks.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Top Retrieved RAG Chunks
+                      </div>
+                      {chunks.slice(0, 3).map((ch) => (
+                        <div
+                          key={ch.chunkId}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <span className="text-zinc-700 dark:text-zinc-300 truncate">
+                            {ch.articleTitle}
+                          </span>
+                          <span className="font-mono tabular-nums text-blue-600 dark:text-blue-400 shrink-0">
+                            {ch.similarity.toFixed(2)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             <button
               type="button"
               onClick={onOpenWidgetStudio}

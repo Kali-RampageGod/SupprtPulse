@@ -85,7 +85,7 @@ export function GuardrailsView({ guardrails, onSave }: GuardrailsViewProps) {
             01. Grounding Strictness & Persona
           </h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
                 AI Agent Display Name
@@ -110,6 +110,27 @@ export function GuardrailsView({ guardrails, onSave }: GuardrailsViewProps) {
                 <option value="professional_concise">Professional & Concise</option>
                 <option value="warm_empathetic">Warm & Empathetic</option>
                 <option value="technical_direct">Technical & Direct</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300 mb-1.5">
+                Reply Language
+              </label>
+              <select
+                value={form.replyLanguage}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    replyLanguage: e.target.value as GuardrailConfig['replyLanguage'],
+                  })
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-600"
+              >
+                <option value="auto">Auto (English / हिंदी / मराठी)</option>
+                <option value="en">English Only</option>
+                <option value="hi">Hindi (हिंदी)</option>
+                <option value="mr">Marathi (मराठी)</option>
               </select>
             </div>
           </div>

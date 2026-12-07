@@ -1,25 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Menu, MessageSquareCode, X } from 'lucide-react';
 import type {
+  AuthUser,
   ConversationPriority,
   ConversationStatus,
   GuardrailConfig,
   KnowledgeArticle,
   MemberAvailability,
   MemberRole,
-  TenantPlan,
+  TenantScopedWorkspace,
   WidgetConfig,
-  WorkspaceState,
 } from './types';
-import { api } from './lib/api';
+import { api, setAuthToken, subscribeTenantEvents } from './lib/api';
+import { AuthGate } from './components/AuthGate';
 import { Sidebar, type NavSection } from './components/Sidebar';
 import { InboxView } from './components/InboxView';
 import { KnowledgeBaseView } from './components/KnowledgeBaseView';
 import { GuardrailsView } from './components/GuardrailsView';
 import { WidgetStudioView } from './components/WidgetStudioView';
 import { AnalyticsView } from './components/AnalyticsView';
+import { EvalSuiteView } from './components/EvalSuiteView';
 import { TeamAccessView } from './components/TeamAccessView';
-import { NewTenantModal } from './components/NewTenantModal';
 
 const SECTION_LABELS: Record<NavSection, string> = {
   inbox: 'Support Inbox',
@@ -27,20 +28,17 @@ const SECTION_LABELS: Record<NavSection, string> = {
   guardrails: 'AI Guardrails',
   widget: 'Widget Studio',
   analytics: 'Analytics',
+  evals: 'Eval Suite',
   team: 'Team & Access',
 };
 
 export default function App() {
-  const [state, setState] = useState<WorkspaceState | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const [activeTenantId, setActiveTenantId] = useState<string>('');
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [workspace, setWorkspace] = useState<TenantScopedWorkspace | null>(null);
   const [activeSection, setActiveSection] = useState<NavSection>('inbox');
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
-  const [activeAgentId, setActiveAgentId] = useState<string>('');
-  const [newTenantOpen, setNewTenantOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [sseConnected, setSseConnected] = useState(false);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -52,152 +50,92 @@ export default function App() {
     window.localStorage.setItem('supportpulse-theme', darkMode ? 'dark' : 'light');
   }, [darkMode]);
 
-  const fetchWorkspace = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const data = await api.getState();
-      setState(data);
-      setActiveTenantId((prev) =>
-        data.tenants.some((t) => t.id === prev) ? prev : data.tenants[0]?.id ?? ''
-      );
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to load SupportPulse workspace.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // Authenticated tenant-scoped real-time SSE stream
+  useEffect(() => {
+    if (!authUser || !workspace) return;
+    const unsubscribe = subscribeTenantEvents(authUser.tenantId, {
+      onWorkspaceUpdate: (freshWorkspace) => {
+        setWorkspace(freshWorkspace);
+      },
+      onConnectionChange: (connected) => {
+        setSseConnected(connected);
+      },
+    });
+    return unsubscribe;
+  }, [authUser?.tenantId]);
+
+  const conversations = workspace?.conversations ?? [];
 
   useEffect(() => {
-    void fetchWorkspace();
-  }, [fetchWorkspace]);
-
-  const activeTenant = useMemo(
-    () => state?.tenants.find((t) => t.id === activeTenantId) ?? state?.tenants[0],
-    [state, activeTenantId]
-  );
-
-  const tenantTeam = useMemo(
-    () => (state && activeTenant ? state.teamMembers.filter((m) => m.tenantId === activeTenant.id) : []),
-    [state, activeTenant]
-  );
-
-  const activeAgent = useMemo(
-    () => tenantTeam.find((m) => m.id === activeAgentId) ?? tenantTeam[0],
-    [tenantTeam, activeAgentId]
-  );
-
-  const tenantConversations = useMemo(
-    () =>
-      state && activeTenant
-        ? state.conversations.filter((c) => c.tenantId === activeTenant.id)
-        : [],
-    [state, activeTenant]
-  );
-
-  const tenantArticles = useMemo(
-    () =>
-      state && activeTenant
-        ? state.knowledgeBase.filter((k) => k.tenantId === activeTenant.id)
-        : [],
-    [state, activeTenant]
-  );
-
-  const tenantMacros = useMemo(
-    () => (state && activeTenant ? state.macros.filter((m) => m.tenantId === activeTenant.id) : []),
-    [state, activeTenant]
-  );
-
-  const tenantAuditEvents = useMemo(
-    () =>
-      state && activeTenant
-        ? state.auditEvents.filter((e) => e.tenantId === activeTenant.id)
-        : [],
-    [state, activeTenant]
-  );
-
-  const tenantGuardrails = activeTenant && state ? state.guardrails[activeTenant.id] : undefined;
-  const tenantWidget = activeTenant && state ? state.widgetConfigs[activeTenant.id] : undefined;
-
-  useEffect(() => {
-    if (tenantConversations.length > 0) {
-      const stillExists = tenantConversations.some((c) => c.id === selectedConversationId);
+    if (conversations.length > 0) {
+      const stillExists = conversations.some((c) => c.id === selectedConversationId);
       if (!stillExists) {
-        setSelectedConversationId(tenantConversations[0].id);
+        setSelectedConversationId(conversations[0].id);
       }
     } else {
       setSelectedConversationId(null);
     }
-  }, [tenantConversations, selectedConversationId]);
+  }, [conversations, selectedConversationId]);
+
+  const activeAgent = useMemo(() => {
+    if (!workspace || !authUser) return undefined;
+    return (
+      workspace.teamMembers.find((m) => m.id === authUser.memberId) ??
+      workspace.teamMembers[0]
+    );
+  }, [workspace, authUser]);
 
   const needsHumanCount = useMemo(
-    () => tenantConversations.filter((c) => c.status === 'needs_human').length,
-    [tenantConversations]
+    () => conversations.filter((c) => c.status === 'needs_human').length,
+    [conversations]
   );
 
   const openCount = useMemo(
-    () => tenantConversations.filter((c) => c.status !== 'resolved').length,
-    [tenantConversations]
+    () => conversations.filter((c) => c.status !== 'resolved').length,
+    [conversations]
   );
 
-  if (loading && !state) {
+  function handleSignOut() {
+    setAuthToken(null);
+    setAuthUser(null);
+    setWorkspace(null);
+    setSelectedConversationId(null);
+    setSseConnected(false);
+    setActiveSection('inbox');
+  }
+
+  if (!authUser || !workspace) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-white dark:bg-zinc-950">
-        <div className="space-y-2 text-center">
-          <div className="text-sm font-display font-semibold text-zinc-900 dark:text-zinc-100">
-            Loading SupportPulse
-          </div>
-          <div className="text-xs text-zinc-500 dark:text-zinc-400">
-            Syncing multi-tenant workspaces and knowledge base...
-          </div>
-        </div>
-      </div>
+      <AuthGate
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onAuthenticated={({ token, user, workspace: ws }) => {
+          setAuthToken(token);
+          setAuthUser(user);
+          setWorkspace(ws);
+          setSelectedConversationId(ws.conversations[0]?.id ?? null);
+          setActiveSection('inbox');
+        }}
+      />
     );
   }
 
-  if (loadError || !state || !activeTenant || !tenantGuardrails || !tenantWidget) {
-    return (
-      <div className="h-screen w-screen flex items-center justify-center bg-white dark:bg-zinc-950 p-6">
-        <div className="max-w-sm w-full rounded-xl border border-zinc-200 dark:border-zinc-800 p-6 text-center space-y-3">
-          <h1 className="text-base font-display font-semibold text-zinc-900 dark:text-zinc-100">
-            Workspace Unavailable
-          </h1>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400">
-            {loadError ?? 'Unable to initialize tenant data.'}
-          </p>
-          <button
-            type="button"
-            onClick={() => void fetchWorkspace()}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-          >
-            Retry Connection
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const tenantId = activeTenant.id;
+  const tenantId = workspace.tenant.id;
 
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
       {/* Desktop Sidebar */}
       <div className="hidden md:block h-full">
         <Sidebar
-          tenants={state.tenants}
-          activeTenant={activeTenant}
-          onSelectTenant={(id) => {
-            setActiveTenantId(id);
-            setSelectedConversationId(null);
-          }}
-          onOpenNewTenant={() => setNewTenantOpen(true)}
+          activeTenant={workspace.tenant}
+          authUser={authUser}
           activeSection={activeSection}
-          onSelectSection={(sec) => setActiveSection(sec)}
+          onSelectSection={setActiveSection}
           needsHumanCount={needsHumanCount}
           openCount={openCount}
           activeAgent={activeAgent}
-          teamMembers={tenantTeam}
-          onSwitchActiveAgent={setActiveAgentId}
+          sseConnected={sseConnected}
+          onSignOut={handleSignOut}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
         />
@@ -208,17 +146,8 @@ export default function App() {
         <div className="fixed inset-0 z-40 flex md:hidden">
           <div className="relative z-10 h-full">
             <Sidebar
-              tenants={state.tenants}
-              activeTenant={activeTenant}
-              onSelectTenant={(id) => {
-                setActiveTenantId(id);
-                setSelectedConversationId(null);
-                setMobileNavOpen(false);
-              }}
-              onOpenNewTenant={() => {
-                setMobileNavOpen(false);
-                setNewTenantOpen(true);
-              }}
+              activeTenant={workspace.tenant}
+              authUser={authUser}
               activeSection={activeSection}
               onSelectSection={(sec) => {
                 setActiveSection(sec);
@@ -227,8 +156,11 @@ export default function App() {
               needsHumanCount={needsHumanCount}
               openCount={openCount}
               activeAgent={activeAgent}
-              teamMembers={tenantTeam}
-              onSwitchActiveAgent={setActiveAgentId}
+              sseConnected={sseConnected}
+              onSignOut={() => {
+                setMobileNavOpen(false);
+                handleSignOut();
+              }}
               darkMode={darkMode}
               onToggleDarkMode={() => setDarkMode((d) => !d)}
             />
@@ -246,7 +178,6 @@ export default function App() {
 
       {/* Main Workspace Area */}
       <div className="flex-1 min-w-0 h-full flex flex-col">
-        {/* Contextual Top Bar */}
         <header className="h-13 shrink-0 px-5 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-4 bg-white dark:bg-zinc-950">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -260,7 +191,7 @@ export default function App() {
 
             <div className="flex items-center gap-2 text-xs min-w-0 truncate">
               <span className="text-zinc-500 dark:text-zinc-400 truncate">
-                {activeTenant.name}
+                {workspace.tenant.name}
               </span>
               <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">
                 /
@@ -293,26 +224,26 @@ export default function App() {
           </div>
         </header>
 
-        {/* Active Viewport */}
         <main className="flex-1 min-h-0 overflow-hidden">
           {activeSection === 'inbox' && (
             <InboxView
-              conversations={tenantConversations}
+              conversations={workspace.conversations}
               selectedId={selectedConversationId}
               onSelectConversation={setSelectedConversationId}
-              articles={tenantArticles}
-              guardrails={tenantGuardrails}
-              teamMembers={tenantTeam}
-              macros={tenantMacros}
+              articles={workspace.knowledgeBase}
+              guardrails={workspace.guardrails}
+              teamMembers={workspace.teamMembers}
+              macros={workspace.macros}
               activeAgent={activeAgent}
               onSendMessage={async (conversationId, payload) => {
                 try {
                   const res = await api.sendMessage(tenantId, conversationId, payload);
-                  setState(res.state);
+                  setWorkspace(res.workspace);
                 } catch (err) {
-                  const maybePayload = (err as Error & { payload?: { state?: WorkspaceState } })
-                    .payload;
-                  if (maybePayload?.state) setState(maybePayload.state);
+                  const maybePayload = (
+                    err as Error & { payload?: { workspace?: TenantScopedWorkspace } }
+                  ).payload;
+                  if (maybePayload?.workspace) setWorkspace(maybePayload.workspace);
                   throw err;
                 }
               }}
@@ -327,11 +258,11 @@ export default function App() {
                 }
               ) => {
                 const res = await api.updateConversation(tenantId, conversationId, patch);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onGenerateCopilotDraft={async (conversationId, guidance) => {
                 const res = await api.generateCopilotDraft(tenantId, conversationId, guidance);
-                setState(res.state);
+                setWorkspace(res.workspace);
                 return { draft: res.draft, suggestedNextStep: res.suggestedNextStep };
               }}
               onOpenWidgetStudio={() => setActiveSection('widget')}
@@ -340,23 +271,23 @@ export default function App() {
 
           {activeSection === 'knowledge' && (
             <KnowledgeBaseView
-              articles={tenantArticles}
-              guardrails={tenantGuardrails}
+              articles={workspace.knowledgeBase}
+              guardrails={workspace.guardrails}
               onCreateArticle={async (data) => {
                 const res = await api.createArticle(tenantId, data);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onUpdateArticle={async (articleId, patch: Partial<KnowledgeArticle>) => {
                 const res = await api.updateArticle(tenantId, articleId, patch);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onDeleteArticle={async (articleId) => {
                 const res = await api.deleteArticle(tenantId, articleId);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onTestSandbox={async (query) => {
                 const res = await api.testSandbox(tenantId, query);
-                setState(res.state);
+                setWorkspace(res.workspace);
                 return res.evaluation;
               }}
             />
@@ -364,47 +295,48 @@ export default function App() {
 
           {activeSection === 'guardrails' && (
             <GuardrailsView
-              guardrails={tenantGuardrails}
+              guardrails={workspace.guardrails}
               onSave={async (patch: Partial<GuardrailConfig>) => {
                 const res = await api.updateGuardrails(tenantId, patch);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
             />
           )}
 
           {activeSection === 'widget' && (
             <WidgetStudioView
-              tenant={activeTenant}
-              widgetConfig={tenantWidget}
-              guardrails={tenantGuardrails}
-              articles={tenantArticles}
-              conversations={tenantConversations}
+              tenant={workspace.tenant}
+              widgetConfig={workspace.widgetConfig}
+              guardrails={workspace.guardrails}
+              articles={workspace.knowledgeBase}
+              conversations={workspace.conversations}
               activeAgent={activeAgent}
               onSaveWidget={async (patch: Partial<WidgetConfig>) => {
                 const res = await api.updateWidget(tenantId, patch);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onStartConversation={async (payload) => {
                 try {
                   const res = await api.createConversation(tenantId, payload);
-                  setState(res.state);
+                  setWorkspace(res.workspace);
                   return res.conversation;
                 } catch (err) {
                   const maybePayload = (
-                    err as Error & { payload?: { state?: WorkspaceState; conversation?: unknown } }
+                    err as Error & { payload?: { workspace?: TenantScopedWorkspace } }
                   ).payload;
-                  if (maybePayload?.state) setState(maybePayload.state);
+                  if (maybePayload?.workspace) setWorkspace(maybePayload.workspace);
                   throw err;
                 }
               }}
               onSendMessage={async (conversationId, payload) => {
                 try {
                   const res = await api.sendMessage(tenantId, conversationId, payload);
-                  setState(res.state);
+                  setWorkspace(res.workspace);
                 } catch (err) {
-                  const maybePayload = (err as Error & { payload?: { state?: WorkspaceState } })
-                    .payload;
-                  if (maybePayload?.state) setState(maybePayload.state);
+                  const maybePayload = (
+                    err as Error & { payload?: { workspace?: TenantScopedWorkspace } }
+                  ).payload;
+                  if (maybePayload?.workspace) setWorkspace(maybePayload.workspace);
                   throw err;
                 }
               }}
@@ -417,68 +349,66 @@ export default function App() {
 
           {activeSection === 'analytics' && (
             <AnalyticsView
-              tenant={activeTenant}
-              conversations={tenantConversations}
-              articles={tenantArticles}
-              guardrails={tenantGuardrails}
-              auditEvents={tenantAuditEvents}
+              tenant={workspace.tenant}
+              conversations={workspace.conversations}
+              articles={workspace.knowledgeBase}
+              guardrails={workspace.guardrails}
+              auditEvents={workspace.auditEvents}
+            />
+          )}
+
+          {activeSection === 'evals' && (
+            <EvalSuiteView
+              tenant={workspace.tenant}
+              onRunEval={async (mode) => {
+                const res = await api.runEval(tenantId, mode);
+                setWorkspace(res.workspace);
+                return res.summary;
+              }}
             />
           )}
 
           {activeSection === 'team' && (
             <TeamAccessView
-              tenant={activeTenant}
-              teamMembers={tenantTeam}
-              macros={tenantMacros}
+              tenant={workspace.tenant}
+              teamMembers={workspace.teamMembers}
+              macros={workspace.macros}
+              sseConnected={sseConnected}
               onInviteMember={async (body: { name: string; email: string; role: MemberRole }) => {
                 const res = await api.inviteMember(tenantId, body);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onUpdateMember={async (
                 memberId,
                 patch: { role?: MemberRole; availability?: MemberAvailability }
               ) => {
                 const res = await api.updateMember(tenantId, memberId, patch);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onRemoveMember={async (memberId) => {
                 const res = await api.removeMember(tenantId, memberId);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onCreateMacro={async (body) => {
                 const res = await api.createMacro(tenantId, body);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
               onDeleteMacro={async (macroId) => {
                 const res = await api.deleteMacro(tenantId, macroId);
-                setState(res.state);
+                setWorkspace(res.workspace);
               }}
-              onResetWorkspace={async () => {
-                const fresh = await api.resetWorkspace();
-                setState(fresh);
-                setActiveTenantId(fresh.tenants[0]?.id ?? '');
-                setSelectedConversationId(null);
+              onProbeCrossTenant={async () => {
+                const foreignId = tenantId === 'tnt_acme' ? 'tnt_nordicpay' : 'tnt_acme';
+                const result = await api.probeCrossTenantAccess(foreignId);
+                // Refresh workspace so the security_blocked audit entry appears immediately
+                const refreshed = await api.getState();
+                setWorkspace(refreshed.workspace);
+                return result;
               }}
             />
           )}
         </main>
       </div>
-
-      <NewTenantModal
-        open={newTenantOpen}
-        onClose={() => setNewTenantOpen(false)}
-        onCreate={async (data: {
-          name: string;
-          domain: string;
-          industry: string;
-          plan: TenantPlan;
-        }) => {
-          const res = await api.createTenant(data);
-          setState(res.state);
-          setActiveTenantId(res.tenant.id);
-          setActiveSection('knowledge');
-        }}
-      />
     </div>
   );
 }

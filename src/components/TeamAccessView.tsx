@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import type {
   Macro,
   MemberAvailability,
@@ -13,6 +13,7 @@ interface TeamAccessViewProps {
   tenant: Tenant;
   teamMembers: TeamMember[];
   macros: Macro[];
+  sseConnected: boolean;
   onInviteMember: (body: { name: string; email: string; role: MemberRole }) => Promise<void>;
   onUpdateMember: (
     memberId: string,
@@ -26,35 +27,35 @@ interface TeamAccessViewProps {
     category: string;
   }) => Promise<void>;
   onDeleteMacro: (macroId: string) => Promise<void>;
-  onResetWorkspace: () => Promise<void>;
+  onProbeCrossTenant: () => Promise<{ status: number; message: string }>;
 }
 
 export function TeamAccessView({
   tenant,
   teamMembers,
   macros,
+  sseConnected,
   onInviteMember,
   onUpdateMember,
   onRemoveMember,
   onCreateMacro,
   onDeleteMacro,
-  onResetWorkspace,
+  onProbeCrossTenant,
 }: TeamAccessViewProps) {
-  // Invite form
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<MemberRole>('Agent');
   const [inviting, setInviting] = useState(false);
   const [teamError, setTeamError] = useState<string | null>(null);
 
-  // Macro form
   const [shortcut, setShortcut] = useState('');
   const [macroTitle, setMacroTitle] = useState('');
   const [macroCategory, setMacroCategory] = useState('General');
   const [macroBody, setMacroBody] = useState('');
   const [savingMacro, setSavingMacro] = useState(false);
 
-  const [resetting, setResetting] = useState(false);
+  const [probeResult, setProbeResult] = useState<{ status: number; message: string } | null>(null);
+  const [probing, setProbing] = useState(false);
 
   async function handleInvite(e: FormEvent) {
     e.preventDefault();
@@ -95,26 +96,26 @@ export function TeamAccessView({
     }
   }
 
-  async function handleReset() {
-    setResetting(true);
+  async function handleProbe() {
+    setProbing(true);
     try {
-      await onResetWorkspace();
+      const res = await onProbeCrossTenant();
+      setProbeResult(res);
     } finally {
-      setResetting(false);
+      setProbing(false);
     }
   }
 
   return (
     <div className="h-full overflow-y-auto bg-white dark:bg-zinc-950 px-8 py-6">
       <div className="max-w-4xl space-y-10 pb-12">
-        {/* Header */}
         <div className="pb-6 border-b border-zinc-200 dark:border-zinc-800">
           <h1 className="text-xl font-display font-semibold text-zinc-900 dark:text-zinc-100">
             Team, RBAC &amp; Tenant Isolation
           </h1>
           <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
             Manage operator roles, live escalation routing availability, canned macros, and
-            workspace boundaries for {tenant.name}.
+            verified tenant boundaries for {tenant.name}.
           </p>
         </div>
 
@@ -204,10 +205,7 @@ export function TeamAccessView({
             </table>
           </div>
 
-          <form
-            onSubmit={handleInvite}
-            className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-2"
-          >
+          <form onSubmit={handleInvite} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-2">
             <input
               type="text"
               value={name}
@@ -240,9 +238,7 @@ export function TeamAccessView({
               {inviting ? 'Inviting...' : 'Invite Member'}
             </button>
           </form>
-          {teamError && (
-            <p className="text-xs text-red-600 dark:text-red-400">{teamError}</p>
-          )}
+          {teamError && <p className="text-xs text-red-600 dark:text-red-400">{teamError}</p>}
         </section>
 
         {/* Canned Macros Library */}
@@ -267,9 +263,7 @@ export function TeamAccessView({
                     <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
                       ·
                     </span>
-                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                      {m.title}
-                    </span>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">{m.title}</span>
                     <span aria-hidden="true" className="text-zinc-300 dark:text-zinc-700">
                       ·
                     </span>
@@ -334,10 +328,10 @@ export function TeamAccessView({
           </form>
         </section>
 
-        {/* Tenant Isolation Details & Demo Reset */}
+        {/* Tenant Isolation & SSE Verification */}
         <section className="pt-6 border-t border-zinc-200 dark:border-zinc-800 space-y-4">
           <h2 className="text-sm font-display font-semibold text-zinc-900 dark:text-zinc-100">
-            03. Tenant Partition &amp; Metering
+            03. Tenant Partition, SSE Stream &amp; Isolation Proof
           </h2>
           <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs border border-zinc-200 dark:border-zinc-800 rounded-xl p-5">
             <div>
@@ -351,9 +345,9 @@ export function TeamAccessView({
               </dd>
             </div>
             <div>
-              <dt className="text-zinc-500 dark:text-zinc-400">Billing Plan</dt>
+              <dt className="text-zinc-500 dark:text-zinc-400">Real-Time Event Stream</dt>
               <dd className="text-zinc-900 dark:text-zinc-100 mt-0.5">
-                {tenant.plan} · {tenant.industry}
+                {sseConnected ? 'Connected via authenticated SSE' : 'Disconnected'}
               </dd>
             </div>
             <div>
@@ -364,20 +358,27 @@ export function TeamAccessView({
             </div>
           </dl>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              Restore default Acme Cloud and NordicPay seed workspaces if needed.
+              Test server-side isolation by sending an authenticated request targeting another
+              tenant&apos;s API route.
             </p>
             <button
               type="button"
-              onClick={() => void handleReset()}
-              disabled={resetting}
-              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-1.5 whitespace-nowrap"
+              disabled={probing}
+              onClick={() => void handleProbe()}
+              className="px-3.5 py-2 text-xs font-medium rounded-lg border border-zinc-200 dark:border-zinc-700 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-900 flex items-center gap-1.5 whitespace-nowrap"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              {resetting ? 'Restoring...' : 'Reset Seed Workspaces'}
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+              {probing ? 'Testing...' : 'Verify 403 Cross-Tenant Block'}
             </button>
           </div>
+
+          {probeResult && (
+            <div className="text-xs rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/25 px-4 py-2.5 text-emerald-900 dark:text-emerald-300 font-mono">
+              HTTP {probeResult.status} — {probeResult.message}
+            </div>
+          )}
         </section>
       </div>
     </div>

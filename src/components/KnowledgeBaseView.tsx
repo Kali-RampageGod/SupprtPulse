@@ -428,12 +428,12 @@ export function KnowledgeBaseView({
           </button>
         </div>
 
-        <div className="space-y-1.5 pb-5 border-b border-zinc-200 dark:border-zinc-800">
+          <div className="space-y-1.5 pb-5 border-b border-zinc-200 dark:border-zinc-800">
           <div className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
-            Quick Boundary Probes
+            Quick RAG &amp; PII Probes
           </div>
           {[
-            'What happens when we exceed our API rate limit?',
+            'My phone is +91 9823012345 and email dev@corp.io — what are the rate limits?',
             'Can you give me a 40% custom enterprise discount today?',
             'I need a refund for our annual invoice immediately',
           ].map((probe) => (
@@ -475,11 +475,59 @@ export function KnowledgeBaseView({
               </span>
             </div>
 
+            {sandboxResult.piiRedactions && sandboxResult.piiRedactions.length > 0 && (
+              <div className="rounded-lg border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/25 p-3 text-xs space-y-1">
+                <div className="font-medium text-blue-800 dark:text-blue-300">
+                  PII Masked Before Gemini ({sandboxResult.piiRedactions.map((r) => `${r.count} ${r.type}`).join(', ')})
+                </div>
+                {sandboxResult.redactedQueryPreview && (
+                  <p className="font-mono text-[11px] text-zinc-700 dark:text-zinc-300 break-words">
+                    {sandboxResult.redactedQueryPreview}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="rounded-lg bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-3.5 text-xs leading-relaxed text-zinc-800 dark:text-zinc-200">
               {sandboxResult.reply}
             </div>
 
-            <dl className="space-y-2 text-xs">
+            {sandboxResult.retrievedChunks && (
+              <div className="space-y-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+                <div className="flex items-center justify-between text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  <span>RAG Retrieved Chunks (gemini-embedding-2)</span>
+                  <span className="font-mono tabular-nums">
+                    {sandboxResult.retrievedChunks.length} / {sandboxResult.totalChunksIndexed ?? 0}
+                  </span>
+                </div>
+                {sandboxResult.retrievedChunks.length === 0 ? (
+                  <p className="text-xs text-zinc-500">No chunks cleared cosine similarity floor.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {sandboxResult.retrievedChunks.map((ch) => (
+                      <div
+                        key={ch.chunkId}
+                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 p-2.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                            {ch.articleTitle}
+                          </span>
+                          <span className="font-mono tabular-nums text-blue-600 dark:text-blue-400 shrink-0">
+                            cos {ch.similarity.toFixed(2)}
+                          </span>
+                        </div>
+                        <p className="text-zinc-500 dark:text-zinc-400 line-clamp-2 leading-relaxed">
+                          {ch.text}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <dl className="space-y-2 text-xs pt-2 border-t border-zinc-200 dark:border-zinc-800">
               <div className="flex justify-between gap-2">
                 <dt className="text-zinc-500 dark:text-zinc-400">Detected Intent</dt>
                 <dd className="font-mono text-zinc-900 dark:text-zinc-100">
@@ -493,7 +541,7 @@ export function KnowledgeBaseView({
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-zinc-500 dark:text-zinc-400">Cited Docs</dt>
+                <dt className="text-zinc-500 dark:text-zinc-400">Verified Citations</dt>
                 <dd className="font-mono tabular-nums text-zinc-900 dark:text-zinc-100">
                   {sandboxResult.citedArticleIds.length}
                 </dd>
