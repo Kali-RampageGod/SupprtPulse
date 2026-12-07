@@ -173,7 +173,7 @@ export async function retrieveRelevantChunks(params: {
   if (uncached.length > 0) {
     const result = await ai.models.embedContent({
       model: 'gemini-embedding-2',
-      contents: uncached.map((c) => c.text),
+      contents: uncached.map((c) => ({ parts: [{ text: c.text }] })),
     });
     const vectors = result.embeddings ?? [];
     for (let i = 0; i < uncached.length; i++) {

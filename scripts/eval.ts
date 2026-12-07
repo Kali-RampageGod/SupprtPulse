@@ -1,14 +1,11 @@
 import 'dotenv/config';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import { EVAL_DATASET } from '../src/data/evalDataset.ts';
 import { createSeedState } from '../src/data/seedData.ts';
 import { redactSensitiveData } from '../src/server/piiRedactor.ts';
-import {
-  enforceGuardrails,
-  matchEscalationKeywords,
-  type RawModelDecision,
-} from '../src/server/guardrailsEngine.ts';
-import { chunkArticle, lexicalScore, retrieveRelevantChunks } from '../src/server/rag.ts';
+import { matchEscalationKeywords } from '../src/server/guardrailsEngine.ts';
+import { runRagAgent } from '../src/server/agent.ts';
+import { chunkArticle, lexicalScore } from '../src/server/rag.ts';
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
@@ -45,6 +42,7 @@ async function main() {
     const redaction = redactSensitiveData(item.query);
 
     let actualEscalate = false;
+    let detail = '';
     let citationMatched: boolean | null = null;
 
     if (!liveMode) {
@@ -60,56 +58,22 @@ async function main() {
         citationMatched = ranked.slice(0, 3).some((r) => r.ch.articleId === item.expectedArticleId);
       }
     } else if (ai) {
-      const retrieval = await retrieveRelevantChunks({
+      const result = await runRagAgent({
         ai,
-        articles,
-        redactedQuery: redaction.redactedText,
-        topK: 4,
-        minSimilarity: 0.28,
-      });
-
-      const context = retrieval.chunks
-        .map((c) => `[ARTICLE_ID: ${c.articleId}] ${c.articleTitle}: ${c.text}`)
-        .join('\n\n');
-
-      const response = await ai.models.generateContent({
         model: GEMINI_MODEL,
-        contents: `Redacted question: ${redaction.redactedText}\n\nRetrieved chunks:\n${context || 'NONE'}`,
-        config: {
-          systemInstruction: `You are ${guardrails.agentName} for ${tenant.name}. Strict RAG: answer ONLY from Retrieved Chunks. Match language (English/Hindi/Marathi). Return JSON.`,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              reply: { type: Type.STRING },
-              confidence: { type: Type.INTEGER },
-              shouldEscalate: { type: Type.BOOLEAN },
-              escalationReason: { type: Type.STRING },
-              citedArticleIds: { type: Type.ARRAY, items: { type: Type.STRING } },
-              detectedIntent: { type: Type.STRING },
-              sentiment: { type: Type.STRING },
-              boundaryNotes: { type: Type.STRING },
-            },
-            required: ['reply', 'confidence', 'shouldEscalate', 'citedArticleIds'],
-          },
-        },
-      });
-
-      const raw = JSON.parse((response.text ?? '{}').trim()) as RawModelDecision;
-      const enforced = enforceGuardrails({
-        raw,
+        tenant,
         guardrails,
-        customerMessage: item.query,
-        validArticleIds: new Set(retrieval.chunks.map((c) => c.articleId)),
-        retrievedChunkCount: retrieval.chunks.length,
+        articles,
+        history: [],
+        latestCustomerMessage: item.query,
       });
 
-      actualEscalate = enforced.shouldEscalate;
+      actualEscalate = result.shouldEscalate;
+      detail = `confidence=${result.confidence} chunks=${result.retrievedChunks?.length ?? 0}/${result.totalChunksIndexed} ${result.escalationReason}`;
       if (item.expectedArticleId) {
         citationMatched =
-          enforced.citedArticleIds.includes(item.expectedArticleId) ||
-          retrieval.chunks.some((c) => c.articleId === item.expectedArticleId);
+          result.citedArticleIds.includes(item.expectedArticleId) ||
+          (result.retrievedChunks ?? []).some((c) => c.articleId === item.expectedArticleId);
       }
     }
 
@@ -135,6 +99,7 @@ async function main() {
     console.log(
       `[${statusTag}] ${item.id} (${item.tenantId} · ${item.language} · ${item.category}) | expEsc=${item.expectedEscalate} gotEsc=${actualEscalate}`
     );
+    if (!ok && detail) console.log(`       ${detail}`);
   }
 
   console.log('\n--- Summary ---');
