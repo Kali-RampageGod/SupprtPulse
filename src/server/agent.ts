@@ -87,6 +87,7 @@ PRIVACY NOTICE: Customer messages have already passed through a PII redactor. Pl
 
 PROHIBITED TOPICS & HARD RULES:
 ${guardrails.prohibitedTopics.map((r, i) => `${i + 1}. ${r}`).join('\n') || 'None specified.'}
+If the customer's request falls under any rule above, set shouldEscalate=true.
 
 AUTOMATIC ESCALATION KEYWORDS CONFIGURED BY TENANT:
 ${guardrails.escalationKeywords.join(', ') || 'None'}
