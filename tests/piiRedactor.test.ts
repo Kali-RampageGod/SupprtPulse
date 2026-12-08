@@ -35,4 +35,16 @@ describe('piiRedactor', () => {
     expect(result.totalRedacted).toBe(0);
     expect(result.redactedText).toBe(input);
   });
+
+  it('redacts mobile numbers with a leading zero or Devanagari digits', () => {
+    for (const input of ['Call 09876543210', 'माझा नंबर ९८७६५४३२१० आहे']) {
+      expect(redactSensitiveData(input).redactedText).toContain('[REDACTED_PHONE]');
+    }
+  });
+
+  it('keeps order ids and ordinary sentences', () => {
+    for (const input of ['order id 1234567890123', 'I ordered 2 sarees on the way']) {
+      expect(redactSensitiveData(input).totalRedacted).toBe(0);
+    }
+  });
 });
