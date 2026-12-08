@@ -140,7 +140,7 @@ export function EvalSuiteView({ tenant, onRunEval }: EvalSuiteViewProps) {
             </p>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
               Sign into Acme Cloud, Sanskruti Handlooms, or NordicPay—or run{' '}
-              <code className="font-mono">npm run eval</code> across all 30 benchmark cases.
+              <code className="font-mono">npm run eval</code> across all {EVAL_DATASET.length} benchmark cases.
             </p>
           </div>
         ) : (
