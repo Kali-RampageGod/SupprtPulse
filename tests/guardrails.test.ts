@@ -43,6 +43,18 @@ describe('guardrailsEngine', () => {
     expect(result.escalationReason).toContain('refund');
   });
 
+  it('sends only the handoff message when escalating', () => {
+    const result = enforceGuardrails({
+      raw: { reply: 'Sure, your refund is approved.', confidence: 95, shouldEscalate: false },
+      guardrails: baseGuardrails,
+      customerMessage: 'I want a refund.',
+      validArticleIds: new Set<string>(),
+      retrievedChunkCount: 1,
+    });
+
+    expect(result.reply).toBe(baseGuardrails.handoffMessage);
+  });
+
   it('matches Hindi and Marathi escalation keywords case-insensitively', () => {
     expect(
       matchEscalationKeywords('कृपया मेरा रिफंड चेक करें', baseGuardrails.escalationKeywords)

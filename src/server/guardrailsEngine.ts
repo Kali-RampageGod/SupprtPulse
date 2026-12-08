@@ -129,7 +129,9 @@ export function enforceGuardrails(input: GuardrailEnforcementInput): AiEvaluatio
     : baseBoundaryNotes;
 
   return {
-    reply: raw.reply?.trim() || guardrails.handoffMessage,
+    reply: shouldEscalate
+      ? guardrails.handoffMessage
+      : raw.reply?.trim() || guardrails.handoffMessage,
     confidence,
     shouldEscalate,
     escalationReason,
