@@ -55,6 +55,10 @@ npm run lint
 npm run build
 ```
 
+## Demo shops
+
+Set `ALLOW_DEMO_CLAIM="true"` in `.env` on your own machine to claim the seeded demo shops. Leave it unset on a public server.
+
 ## Storage
 
 Data is stored in PostgreSQL as a single JSONB document in the `app_state` table. Create a database and set `DATABASE_URL` in `.env`:

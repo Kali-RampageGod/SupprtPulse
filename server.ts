@@ -42,6 +42,9 @@ import type {
 
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
+const DEMO_CLAIM_ENABLED = process.env.ALLOW_DEMO_CLAIM === 'true';
+const DEMO_TENANT_IDS = new Set(createSeedState().tenants.map((t) => t.id));
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -260,7 +263,10 @@ async function startServer() {
   // =========================================================================
 
   app.get('/api/auth/workspaces', (_req, res) => {
-    const summaries: PublicWorkspaceSummary[] = db.tenants.map((t) => {
+    const demoTenants = DEMO_CLAIM_ENABLED
+      ? db.tenants.filter((t) => DEMO_TENANT_IDS.has(t.id))
+      : [];
+    const summaries: PublicWorkspaceSummary[] = demoTenants.map((t) => {
       const owner =
         db.teamMembers.find((m) => m.tenantId === t.id && m.role === 'Owner') ??
         db.teamMembers.find((m) => m.tenantId === t.id);
@@ -271,8 +277,8 @@ async function startServer() {
         industry: t.industry,
         plan: t.plan,
         claimed,
-        defaultOwnerEmail: owner?.email ?? `owner@${t.slug}.io`,
-        defaultOwnerName: owner?.name ?? 'Workspace Owner',
+        defaultOwnerEmail: claimed ? '' : (owner?.email ?? `owner@${t.slug}.io`),
+        defaultOwnerName: claimed ? '' : (owner?.name ?? 'Workspace Owner'),
       };
     });
     res.json({ workspaces: summaries });
@@ -288,6 +294,10 @@ async function startServer() {
     };
     const cleanEmail = (email ?? '').trim().toLowerCase();
     const cleanPassword = password ?? '';
+    if (!DEMO_CLAIM_ENABLED || !DEMO_TENANT_IDS.has(tenantId ?? '')) {
+      res.status(403).json({ error: 'Claiming a workspace is disabled on this server.' });
+      return;
+    }
     if (!tenantId || !cleanEmail || cleanPassword.length < 8) {
       res.status(400).json({
         error: 'Workspace, valid email, and a password of at least 8 characters are required.',
