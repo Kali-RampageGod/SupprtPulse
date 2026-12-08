@@ -1427,18 +1427,19 @@ async function startServer() {
             .map((c) => `[${c.articleTitle} | sim ${c.similarity.toFixed(2)}]: ${c.text}`)
             .join('\n\n') || 'No matching KB chunks.';
 
-        const threadBlock = conv.messages
-          .map(
-            (m) =>
-              `${m.sender.toUpperCase()} (${m.senderName}): ${redactSensitiveData(m.content).redactedText}`
-          )
-          .join('\n');
+const threadBlock = conv.messages
+  .filter((m) => m.sender === 'customer' || m.sender === 'ai' || m.sender === 'agent')
+  .map(
+    (m) =>
+      `${m.sender.toUpperCase()} (${m.senderName}): ${redactSensitiveData(m.content).redactedText}`
+  )
+  .join('\n');
 
         const response = await ai.models.generateContent({
           model: GEMINI_MODEL,
           contents: `Draft a concise, human, ready-to-send support reply from a human specialist at ${tenant.name} to ${conv.customer.name} (${conv.customer.company}).
 
-Match the customer's language (English, Hindi, or Marathi). Use any relevant internal team notes in the thread without exposing internal tooling, and stay accurate to the retrieved Knowledge Base excerpts.
+Match the customer's language (English, Hindi, or Marathi) and stay accurate to the retrieved Knowledge Base excerpts.
 ${guidance ? `Agent instruction: ${guidance}` : ''}
 
 RETRIEVED KNOWLEDGE BASE EXCERPTS:
