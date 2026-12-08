@@ -39,6 +39,21 @@ export default function App() {
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [sseConnected, setSseConnected] = useState(false);
+  const [deniedMessage, setDeniedMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let timer: number | undefined;
+    const showDenied = (event: Event) => {
+      setDeniedMessage((event as CustomEvent<string>).detail);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setDeniedMessage(null), 5000);
+    };
+    window.addEventListener('permission-denied', showDenied);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('permission-denied', showDenied);
+    };
+  }, []);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -224,6 +239,15 @@ export default function App() {
           </div>
         </header>
 
+        {deniedMessage && (
+          <div
+            role="alert"
+            className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] rounded-lg bg-red-600 px-4 py-3 text-sm font-medium text-white shadow-lg"
+          >
+            You cannot do this. {deniedMessage}
+          </div>
+        )}
+
         <main className="flex-1 min-h-0 overflow-hidden">
           {activeSection === 'inbox' && (
             <InboxView
@@ -374,7 +398,7 @@ export default function App() {
               teamMembers={workspace.teamMembers}
               macros={workspace.macros}
               sseConnected={sseConnected}
-              onInviteMember={async (body: { name: string; email: string; role: MemberRole }) => {
+              onInviteMember={async (body) => {
                 const res = await api.inviteMember(tenantId, body);
                 setWorkspace(res.workspace);
               }}

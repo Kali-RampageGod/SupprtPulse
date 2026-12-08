@@ -14,7 +14,12 @@ interface TeamAccessViewProps {
   teamMembers: TeamMember[];
   macros: Macro[];
   sseConnected: boolean;
-  onInviteMember: (body: { name: string; email: string; role: MemberRole }) => Promise<void>;
+  onInviteMember: (body: {
+    name: string;
+    email: string;
+    role: MemberRole;
+    password: string;
+  }) => Promise<void>;
   onUpdateMember: (
     memberId: string,
     patch: { role?: MemberRole; availability?: MemberAvailability }
@@ -45,6 +50,7 @@ export function TeamAccessView({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<MemberRole>('Agent');
+  const [password, setPassword] = useState('');
   const [inviting, setInviting] = useState(false);
   const [teamError, setTeamError] = useState<string | null>(null);
 
@@ -59,21 +65,31 @@ export function TeamAccessView({
 
   async function handleInvite(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !email.trim()) {
-      setTeamError('Enter both name and email address.');
+    if (!name.trim() || !email.trim() || password.length < 8) {
+      setTeamError('Enter a name, email and a temporary password of at least 8 characters.');
       return;
     }
     setInviting(true);
     setTeamError(null);
     try {
-      await onInviteMember({ name: name.trim(), email: email.trim(), role });
+      await onInviteMember({ name: name.trim(), email: email.trim(), role, password });
       setName('');
       setEmail('');
       setRole('Agent');
+      setPassword('');
     } catch (err) {
       setTeamError(err instanceof Error ? err.message : 'Failed to invite member.');
     } finally {
       setInviting(false);
+    }
+  }
+
+  async function runTeamAction(action: Promise<void>) {
+    setTeamError(null);
+    try {
+      await action;
+    } catch (err) {
+      setTeamError(err instanceof Error ? err.message : 'Action failed.');
     }
   }
 
@@ -161,7 +177,7 @@ export function TeamAccessView({
                       <select
                         value={m.role}
                         onChange={(e) =>
-                          void onUpdateMember(m.id, { role: e.target.value as MemberRole })
+                          void runTeamAction(onUpdateMember(m.id, { role: e.target.value as MemberRole }))
                         }
                         className="px-2 py-1 text-xs rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100"
                       >
@@ -174,9 +190,11 @@ export function TeamAccessView({
                       <select
                         value={m.availability}
                         onChange={(e) =>
-                          void onUpdateMember(m.id, {
-                            availability: e.target.value as MemberAvailability,
-                          })
+                          void runTeamAction(
+                            onUpdateMember(m.id, {
+                              availability: e.target.value as MemberAvailability,
+                            })
+                          )
                         }
                         className="px-2 py-1 text-xs rounded-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100"
                       >
@@ -192,7 +210,7 @@ export function TeamAccessView({
                       <button
                         type="button"
                         disabled={teamMembers.length <= 1}
-                        onClick={() => void onRemoveMember(m.id)}
+                        onClick={() => void runTeamAction(onRemoveMember(m.id))}
                         aria-label={`Remove ${m.name}`}
                         className="p-1.5 rounded-md text-zinc-400 hover:text-red-600 dark:hover:text-red-400 disabled:opacity-30"
                       >
@@ -205,7 +223,7 @@ export function TeamAccessView({
             </table>
           </div>
 
-          <form onSubmit={handleInvite} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 pt-2">
+          <form onSubmit={handleInvite} className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 pt-2">
             <input
               type="text"
               value={name}
@@ -218,6 +236,14 @@ export function TeamAccessView({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="name@company.io"
+              className="px-3 py-2 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-600"
+            />
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Temporary password"
+              autoComplete="new-password"
               className="px-3 py-2 text-xs rounded-lg bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-blue-600"
             />
             <select

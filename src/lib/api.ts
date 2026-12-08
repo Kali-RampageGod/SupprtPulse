@@ -43,6 +43,9 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     const error = new Error(errMsg) as Error & { status?: number; payload?: unknown };
     error.status = res.status;
     error.payload = data;
+    if (res.status === 403 && options?.method && options.method !== 'GET') {
+      window.dispatchEvent(new CustomEvent('permission-denied', { detail: errMsg }));
+    }
     throw error;
   }
   return data as T;
@@ -118,7 +121,10 @@ export const api = {
       { method: 'PUT', body: JSON.stringify(patch) }
     ),
 
-  inviteMember: (tenantId: string, body: { name: string; email: string; role: TeamMember['role'] }) =>
+  inviteMember: (
+    tenantId: string,
+    body: { name: string; email: string; role: TeamMember['role']; password: string }
+  ) =>
     request<{ member: TeamMember; workspace: TenantScopedWorkspace }>(
       `/api/tenants/${tenantId}/team`,
       { method: 'POST', body: JSON.stringify(body) }

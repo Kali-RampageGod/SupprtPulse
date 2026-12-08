@@ -19,6 +19,7 @@ import {
 import { redactSensitiveData } from './src/server/piiRedactor.ts';
 import { matchEscalationKeywords } from './src/server/guardrailsEngine.ts';
 import { runRagAgent } from './src/server/agent.ts';
+import { MEMBER_ROLES, canManageWorkspace, memberChangeError } from './src/server/permissions.ts';
 import { chunkArticle, lexicalScore, retrieveRelevantChunks } from './src/server/rag.ts';
 import { readState, writeState } from './src/server/store.ts';
 import type {
@@ -182,8 +183,28 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
     return;
   }
-  req.auth = session;
+  const credential = db.credentials.find((c) => c.id === session.userId);
+  const member = db.teamMembers.find(
+    (m) => m.id === credential?.memberId && m.tenantId === session.tenantId
+  );
+  if (!member) {
+    res.status(401).json({ error: 'Your access has been removed. Please sign in again.' });
+    return;
+  }
+  req.auth = { ...session, role: member.role };
   next();
+}
+
+function requireManager(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.auth || !canManageWorkspace(req.auth.role)) {
+    res.status(403).json({ error: 'Only an Owner or Admin can do this.' });
+    return;
+  }
+  next();
+}
+
+function countOwners(tenantId: string): number {
+  return db.teamMembers.filter((m) => m.tenantId === tenantId && m.role === 'Owner').length;
 }
 
 function requireTenantAccess(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -556,6 +577,7 @@ async function startServer() {
         clients = new Set();
         sseClients.set(tenantId, clients);
       }
+      res.locals.memberId = req.auth!.memberId;
       clients.add(res);
 
       res.write(
@@ -582,6 +604,7 @@ async function startServer() {
     '/api/tenants/:tenantId/kb',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId } = req.params;
       const { title, category, content, sourceUrl, active } = req.body as Partial<KnowledgeArticle>;
@@ -613,6 +636,7 @@ async function startServer() {
     '/api/tenants/:tenantId/kb/:articleId',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId, articleId } = req.params;
       const idx = db.knowledgeBase.findIndex(
@@ -649,6 +673,7 @@ async function startServer() {
     '/api/tenants/:tenantId/kb/:articleId',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId, articleId } = req.params;
       const target = db.knowledgeBase.find(
@@ -674,6 +699,7 @@ async function startServer() {
     '/api/tenants/:tenantId/guardrails',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId } = req.params;
       const existing = db.guardrails[tenantId];
@@ -709,6 +735,7 @@ async function startServer() {
     '/api/tenants/:tenantId/widget',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId } = req.params;
       const existing = db.widgetConfigs[tenantId];
@@ -734,11 +761,29 @@ async function startServer() {
     '/api/tenants/:tenantId/team',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId } = req.params;
-      const { name, email, role } = req.body as Partial<TeamMember>;
-      if (!name?.trim() || !email?.trim()) {
-        res.status(400).json({ error: 'Member name and email are required.' });
+      const { name, email, role, password } = req.body as Partial<TeamMember> & {
+        password?: string;
+      };
+      if (!name?.trim() || !email?.trim() || !password || password.length < 8) {
+        res.status(400).json({
+          error: 'Name, email and a temporary password (min 8 chars) are required.',
+        });
+        return;
+      }
+      const nextRole = role ?? 'Agent';
+      if (!MEMBER_ROLES.includes(nextRole)) {
+        res.status(400).json({ error: 'Unknown role.' });
+        return;
+      }
+      if (nextRole === 'Owner' && req.auth!.role !== 'Owner') {
+        res.status(403).json({ error: 'Only an Owner can add another Owner.' });
+        return;
+      }
+      if (db.credentials.some((c) => c.email === email.trim().toLowerCase())) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
         return;
       }
       const member: TeamMember = {
@@ -746,11 +791,23 @@ async function startServer() {
         tenantId,
         name: name.trim(),
         email: email.trim().toLowerCase(),
-        role: role ?? 'Agent',
+        role: nextRole,
         availability: 'online',
         activeTickets: 0,
       };
       db.teamMembers.push(member);
+      const { salt, hash } = hashPassword(password);
+      db.credentials.push({
+        id: makeId('usr'),
+        tenantId,
+        memberId: member.id,
+        name: member.name,
+        email: member.email,
+        role: member.role,
+        passwordSalt: salt,
+        passwordHash: hash,
+        createdAt: new Date().toISOString(),
+      });
       addAudit(tenantId, 'role_changed', `Invited ${member.name} as ${member.role}`, req.auth!.email);
       saveDatabase(db);
       const workspace = buildTenantWorkspace(tenantId)!;
@@ -774,12 +831,35 @@ async function startServer() {
       }
       const patch = req.body as Partial<TeamMember>;
       const prev = db.teamMembers[idx];
+      if (patch.role !== undefined && !MEMBER_ROLES.includes(patch.role)) {
+        res.status(400).json({ error: 'Unknown role.' });
+        return;
+      }
+      if (patch.role !== undefined && patch.role !== prev.role) {
+        const problem = memberChangeError({
+          actorRole: req.auth!.role,
+          targetRole: prev.role,
+          nextRole: patch.role,
+          ownerCount: countOwners(tenantId),
+        });
+        if (problem) {
+          res.status(403).json({ error: problem });
+          return;
+        }
+      }
+      if (memberId !== req.auth!.memberId && !canManageWorkspace(req.auth!.role)) {
+        res.status(403).json({ error: 'You can only change your own availability.' });
+        return;
+      }
       db.teamMembers[idx] = {
         ...prev,
         role: patch.role ?? prev.role,
         availability: patch.availability ?? prev.availability,
       };
       if (patch.role && patch.role !== prev.role) {
+        for (const credential of db.credentials) {
+          if (credential.memberId === memberId) credential.role = patch.role;
+        }
         addAudit(
           tenantId,
           'role_changed',
@@ -798,6 +878,7 @@ async function startServer() {
     '/api/tenants/:tenantId/team/:memberId',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId, memberId } = req.params;
       const members = db.teamMembers.filter((m) => m.tenantId === tenantId);
@@ -805,9 +886,32 @@ async function startServer() {
         res.status(400).json({ error: 'A tenant workspace must have at least one team member.' });
         return;
       }
+      const target = members.find((m) => m.id === memberId);
+      if (!target) {
+        res.status(404).json({ error: 'Team member not found in this tenant.' });
+        return;
+      }
+      const problem = memberChangeError({
+        actorRole: req.auth!.role,
+        targetRole: target.role,
+        nextRole: null,
+        ownerCount: countOwners(tenantId),
+      });
+      if (problem) {
+        res.status(403).json({ error: problem });
+        return;
+      }
       db.teamMembers = db.teamMembers.filter(
         (m) => !(m.id === memberId && m.tenantId === tenantId)
       );
+      db.credentials = db.credentials.filter((c) => c.memberId !== memberId);
+      for (const stream of sseClients.get(tenantId) ?? []) {
+        if (stream.locals.memberId === memberId) {
+          sseClients.get(tenantId)?.delete(stream);
+          stream.end();
+        }
+      }
+      addAudit(tenantId, 'role_changed', `Removed ${target.name}`, req.auth!.email);
       saveDatabase(db);
       const workspace = buildTenantWorkspace(tenantId)!;
       broadcastTenantEvent(tenantId, 'workspace_updated', { workspace });
@@ -850,6 +954,7 @@ async function startServer() {
     '/api/tenants/:tenantId/macros/:macroId',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     (req: AuthedRequest, res) => {
       const { tenantId, macroId } = req.params;
       db.macros = db.macros.filter((m) => !(m.id === macroId && m.tenantId === tenantId));
@@ -1373,6 +1478,7 @@ ${threadBlock}`,
     '/api/tenants/:tenantId/eval/run',
     requireAuth,
     requireTenantAccess,
+    requireManager,
     async (req: AuthedRequest, res) => {
       const { tenantId } = req.params;
       const { mode = 'deterministic', scope = 'tenant' } = req.body as {
